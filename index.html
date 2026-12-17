@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tapis</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100dvh; background: #101614; color: #f2f5f3; font: 16px system-ui, sans-serif; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #hud { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around; gap: 12px;
+         padding: 48px 20px 20px; background: linear-gradient(transparent, rgba(0,0,0,.8)); text-align: center; }
+  #hud b { display: block; font-size: clamp(32px, 8vw, 76px); line-height: 1; font-variant-numeric: tabular-nums; }
+  #hud span { font-size: 15px; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; padding: 12px; background: rgba(16,22,20,.88);
+         display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, .btn { min-height: 48px; padding: 12px 16px; border: 0; border-radius: 8px; background: #33453e; color: #fff; font: inherit; cursor: pointer; }
+  #connect { background: #c8f169; color: #14200a; font-weight: 600; }
+  input[type=number] { width: 76px; min-height: 48px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #71857d; background: #101614; color: #fff; }
+  input[type=range] { width: 220px; }
+  .file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .file:focus-within, button:focus-visible { outline: 3px solid #fff; }
+  select { min-height: 48px; max-width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #71857d; background: #101614; color: #fff; }
+  input[type=checkbox] { width: 24px; height: 24px; vertical-align: middle; }
+  #credit { flex-basis: 100%; font-size: 14px; }
+  #credit a { color: #c8f169; }
+  #status { flex-basis: 100%; }
+  #diag { flex-basis: 100%; }
+  #raw { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px monospace; max-height: 30vh; overflow: auto; user-select: text; }
+</style>
+</head>
+<body>
+<video id="video" muted playsinline></video>
+
+<div id="bar">
+  <button id="connect">Collega tapis</button>
+  <select id="catalog" aria-label="Video"><option value="">Scegli un percorso…</option></select>
+  <label><input id="hd" type="checkbox"> Alta qualità</label>
+  <label class="btn file">Video dal tablet<input id="files" type="file" accept="video/*" multiple></label>
+  <label>Video girato a <input id="ref" type="number" min="1" max="60" step="0.5" value="10"> km/h</label>
+  <button id="full">Schermo intero</button>
+  <button id="reset">Azzera</button>
+  <button id="sim">Simula</button>
+  <label id="simBox" hidden><input id="simSpeed" type="range" min="0" max="20" step="0.1" value="0"> <span id="simVal">0,0 km/h</span></label>
+  <div id="status" role="status">Scegli un percorso e collega il tapis. Tocca il video per nascondere i comandi.</div>
+  <div id="credit"></div>
+  <details id="diag"><summary>Dati ricevuti dal tapis</summary><div id="raw">Nessun dato</div></details>
+</div>
+
+<div id="hud">
+  <div><b id="speed">0,0</b><span>km/h</span></div>
+  <div><b id="time">0:00</b><span>tempo</span></div>
+  <div><b id="dist">0,00</b><span>km</span></div>
+</div>
+
+<script>
+// Treadmill Data (0x2ACD): i campi sono presenti in base ai flag, in ordine fisso.
+function parseTreadmill(dv) {
+  const flags = dv.getUint16(0, true), out = {};
+  let p = 2;
+  const u8 = () => dv.getUint8(p++);
+  const u16 = () => { const v = dv.getUint16(p, true); p += 2; return v; };
+  const s16 = () => { const v = dv.getInt16(p, true); p += 2; return v; };
+  const u24 = () => u16() + u8() * 65536;
+  const has = bit => flags & (1 << bit);
+  if (!has(0)) out.speed = u16() / 100;   // bit 0 invertito: 0 = velocità presente
+  if (has(1)) out.avgSpeed = u16() / 100;
+  if (has(2)) out.distance = u24();
+  if (has(3)) { out.incline = s16() / 10; out.rampAngle = s16() / 10; }
+  if (has(4)) { out.climbUp = u16() / 10; out.climbDown = u16() / 10; }
+  if (has(5)) out.pace = u8() / 10;
+  if (has(6)) out.avgPace = u8() / 10;
+  if (has(7)) { out.kcal = u16(); out.kcalHour = u16(); out.kcalMin = u8(); }
+  if (has(8)) out.heartRate = u8();
+  if (has(9)) out.met = u8() / 10;
+  if (has(10)) out.elapsed = u16();
+  if (has(11)) out.remaining = u16();
+  return out;
+}
+
+const $ = id => document.getElementById(id);
+const video = $('video');
+const num = (v, d) => v.toFixed(d).replace('.', ',');
+const say = t => { $('status').textContent = t; };
+
+let target = 0, lastData = 0, simulating = false, device = null, userDisconnect = false;
+let shown = 0, seconds = 0, km = 0, last = performance.now();
+let playlist = [], index = 0, url = null;
+
+// --- Bluetooth: sola lettura, non invia mai comandi al tapis ---
+function onData(e) {
+  const dv = e.target.value;
+  const hex = [...new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)].map(b => b.toString(16).padStart(2, '0')).join(' ');
+  try {
+    const d = parseTreadmill(dv);
+    $('raw').textContent = hex + '\n' + JSON.stringify(d);
+    if (d.speed !== undefined) { lastData = performance.now(); if (!simulating) target = d.speed; }
+  } catch (err) {
+    $('raw').textContent = hex + '\nErrore di lettura: ' + err.message;
+  }
+}
+
+async function openDevice() {
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService(0x1826);
+  const ch = await service.getCharacteristic(0x2ACD);
+  ch.addEventListener('characteristicvaluechanged', onData);
+  await ch.startNotifications();
+  $('connect').textContent = 'Scollega';
+  say('Collegato a ' + (device.name || 'tapis') + '. Avvia il nastro.');
+}
+
+async function onDisconnected() {
+  if (!simulating) target = 0;
+  $('connect').textContent = 'Collega tapis';
+  if (userDisconnect) return say('Scollegato.');
+  for (let i = 1; i <= 5; i++) {
+    say('Collegamento perso, riprovo (' + i + ' di 5)…');
+    await new Promise(r => setTimeout(r, 2000));
+    if (userDisconnect || device.gatt.connected) return;
+    try { await openDevice(); return; } catch (e) { /* prossimo tentativo */ }
+  }
+  say('Collegamento perso. Premi "Collega tapis" per riprovare.');
+}
+
+$('connect').onclick = async () => {
+  if (device && device.gatt.connected) { userDisconnect = true; device.gatt.disconnect(); return; }
+  if (!navigator.bluetooth) return say('Bluetooth non disponibile: serve Chrome e un indirizzo https (o localhost).');
+  try {
+    const chosen = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [0x1826] }, { namePrefix: 'SCHWINN' }, { namePrefix: 'Schwinn' }],
+      optionalServices: [0x1826]
+    });
+    if (chosen !== device) { device = chosen; device.addEventListener('gattserverdisconnected', onDisconnected); }
+    userDisconnect = false;
+    say('Collegamento in corso…');
+    await openDevice();
+  } catch (e) {
+    say(e.name === 'NotFoundError' ? 'Nessun tapis scelto.' : 'Collegamento non riuscito: ' + e.message);
+  }
+};
+
+// --- Video ---
+// Le velocità di ripresa (ref, km/h) sono stime: si correggono dall'app, che le ricorda.
+const CATALOG = [
+  {"name": "Corsa: sentiero dell'Estérel, Francia (16 min)", "ref": 9, "by": "Dany-Jack Mercier, CC0", "sd": "https://archive.org/download/dj210324/210324%20Parcours%20de%20sant%C3%A9%20de%20l%27Esterel.ia.mp4", "hd": "https://archive.org/download/dj210324/210324%20Parcours%20de%20sant%C3%A9%20de%20l%27Esterel.mp4", "page": "https://archive.org/details/dj210324"},
+  {"name": "Bici: ciclabile O-Train (5 min)", "ref": 15, "by": "WorldWide Pucks / TA4ZMA, CC BY-NC-ND 3.0", "sd": "https://archive.org/download/BicyclingTheoTrainBikePath26May2013/CLIP0011.mp4", "hd": "https://archive.org/download/BicyclingTheoTrainBikePath26May2013/CLIP0011.MP4", "page": "https://archive.org/details/BicyclingTheoTrainBikePath26May2013"},
+  {"name": "Bici: Tainan, verso l'università (8 min)", "ref": 15, "by": "YC 素材, CC BY 4.0", "sd": "https://archive.org/download/yc-footage-20261119-8b6f06fb/DJI_20261119170614_0005_D.mp4", "page": "https://archive.org/details/yc-footage-20261119-8b6f06fb"},
+  {"name": "Bici: Tainan, strade e quartieri (6 min)", "ref": 15, "by": "YC 素材, CC BY 4.0", "sd": "https://archive.org/download/yc-footage-20261124-3a722b29/DJI_20261124114816_0009_D.mp4", "page": "https://archive.org/details/yc-footage-20261124-3a722b29"},
+  {"name": "Camminata: sentieri misti (14 min)", "ref": 5, "by": "Amy Lohrman, CC0", "sd": "https://archive.org/download/treadmill-pov-walking-path-video-for-workouts/zz%20silent.mp4", "page": "https://archive.org/details/treadmill-pov-walking-path-video-for-workouts"},
+  {"name": "Camminata: parco sul fiume, Cina (21 min)", "ref": 5, "by": "Walking China, CC BY 3.0", "sd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/e/e4/Walking_China_-_Walking_Through_a_Beautiful_and_Scenery_Park_In_China_%284K%29.webm/Walking_China_-_Walking_Through_a_Beautiful_and_Scenery_Park_In_China_%284K%29.webm.480p.vp9.webm", "hd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/e/e4/Walking_China_-_Walking_Through_a_Beautiful_and_Scenery_Park_In_China_%284K%29.webm/Walking_China_-_Walking_Through_a_Beautiful_and_Scenery_Park_In_China_%284K%29.webm.1080p.vp9.webm", "page": "https://commons.wikimedia.org/wiki/File:Walking_China_-_Walking_Through_a_Beautiful_and_Scenery_Park_In_China_(4K).webm"},
+  {"name": "Camminata: Funchal, Madeira (10 min)", "ref": 5, "by": "workincz_info, CC BY 3.0", "sd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/4/43/Funchal%2C_Madeira._01-2023_Portugal_4K-HDR_Walking_Tour_-_%28~10_min%29.webm/Funchal%2C_Madeira._01-2023_Portugal_4K-HDR_Walking_Tour_-_%28~10_min%29.webm.480p.vp9.webm", "hd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/4/43/Funchal%2C_Madeira._01-2023_Portugal_4K-HDR_Walking_Tour_-_%28~10_min%29.webm/Funchal%2C_Madeira._01-2023_Portugal_4K-HDR_Walking_Tour_-_%28~10_min%29.webm.1080p.vp9.webm", "page": "https://commons.wikimedia.org/wiki/File:Funchal,_Madeira._01-2023_Portugal_4K-HDR_Walking_Tour_-_(~10_min).webm"},
+  {"name": "Camminata: Stegna, Polonia (9 min)", "ref": 5, "by": "Kondel Walking Tours, CC BY 3.0", "sd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a2/Stegna_-_Poland%2C_walking_in_Stegna_-_4K.webm/Stegna_-_Poland%2C_walking_in_Stegna_-_4K.webm.480p.vp9.webm", "hd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a2/Stegna_-_Poland%2C_walking_in_Stegna_-_4K.webm/Stegna_-_Poland%2C_walking_in_Stegna_-_4K.webm.1080p.vp9.webm", "page": "https://commons.wikimedia.org/wiki/File:Stegna_-_Poland,_walking_in_Stegna_-_4K.webm"},
+  {"name": "Camminata: Lubiana di sera (14 min)", "ref": 5, "by": "The Walking Tour Master, CC BY 3.0", "sd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/7/73/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm.480p.vp9.webm", "hd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/7/73/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm.1080p.vp9.webm", "page": "https://commons.wikimedia.org/wiki/File:Walking_in_Ljubljana,_Slovenia_Evening_Tour_2022_4K.webm"}
+];
+
+CATALOG.forEach((v, i) => $('catalog').add(new Option(v.name, i)));
+
+function load(i, at = 0) {
+  index = i % playlist.length;
+  const v = playlist[index];
+  if (url) { URL.revokeObjectURL(url); url = null; }
+  video.src = v.file ? (url = URL.createObjectURL(v.file)) : ($('hd').checked && v.hd) || v.sd;
+  if (at) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
+  $('ref').value = localStorage.getItem('ref:' + v.name) || v.ref || 10;
+  $('catalog').value = v.file ? '' : index;
+  $('credit').textContent = '';
+  if (v.page) {
+    const a = document.createElement('a');
+    a.href = v.page; a.target = '_blank'; a.rel = 'noopener'; a.textContent = v.by;
+    $('credit').append('Video di ', a, v.hd ? '' : ' (solo qualità normale)');
+  }
+}
+$('catalog').onchange = e => { if (e.target.value !== '') { playlist = CATALOG; load(+e.target.value); } };
+$('hd').onchange = () => { if (playlist === CATALOG) load(index, video.currentTime); };
+$('files').onchange = e => { if (e.target.files.length) { playlist = [...e.target.files].map(file => ({ name: file.name, file })); load(0); say('Video: ' + playlist.map(v => v.name).join(', ')); } };
+$('ref').onchange = () => { if (playlist.length) localStorage.setItem('ref:' + playlist[index].name, $('ref').value); };
+video.onended = () => load(index + 1);
+video.onerror = () => { if (playlist.length) say(playlist[index].file ? 'Chrome non riesce a leggere questo video: prova un MP4 H.264.' : 'Video non raggiungibile: controlla il Wi-Fi o scegli un altro percorso.'); };
+video.onwaiting = () => say('Carico il video…');
+video.onplaying = () => { if ($('status').textContent === 'Carico il video…') say(''); };
+
+// --- Comandi ---
+$('sim').onclick = () => {
+  simulating = !simulating;
+  $('simBox').hidden = !simulating;
+  $('sim').textContent = simulating ? 'Ferma simulazione' : 'Simula';
+  target = simulating ? +$('simSpeed').value : 0;
+};
+$('simSpeed').oninput = e => { target = +e.target.value; $('simVal').textContent = num(target, 1) + ' km/h'; };
+$('reset').onclick = () => { seconds = 0; km = 0; };
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+video.onclick = () => { $('bar').hidden = !$('bar').hidden; };
+
+async function keepAwake() { try { await navigator.wakeLock.request('screen'); } catch (e) { /* non supportato */ } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+document.addEventListener('click', keepAwake, { once: true });
+
+// --- Ciclo principale ---
+setInterval(() => {
+  const now = performance.now(), dt = (now - last) / 1000;
+  last = now;
+  if (!simulating && now - lastData > 5000) target = 0;   // dati fermi da 5 s: nastro fermo
+  if (target > 0) { seconds += dt; km += target * dt / 3600; }
+
+  shown += (target - shown) * Math.min(1, dt * 1.5);      // il video cambia passo gradualmente
+  if (Math.abs(target - shown) < 0.05) shown = target;
+  const rate = Math.min(4, shown / Math.max(1, +$('ref').value || 10));
+  if (video.src) {
+    if (rate < 0.07) { if (!video.paused) video.pause(); }
+    else {
+      if (Math.abs(video.playbackRate - rate) > 0.02) video.playbackRate = rate;
+      if (video.paused && !video.ended) video.play().catch(() => {});
+    }
+  }
+
+  const s = Math.floor(seconds), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  $('speed').textContent = num(target, 1);
+  $('time').textContent = (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
+  $('dist').textContent = num(km, 2);
+}, 250);
+</script>
+</body>
+</html>

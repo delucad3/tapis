@@ -23,6 +23,14 @@
   .file:focus-within, button:focus-visible { outline: 3px solid #fff; }
   select { min-height: 48px; max-width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #71857d; background: #101614; color: #fff; }
   input[type=checkbox] { width: 24px; height: 24px; vertical-align: middle; }
+  #cats { display: flex; gap: 6px; }
+  #cats button[aria-pressed=true] { background: #c8f169; color: #14200a; font-weight: 600; }
+  #history { width: min(720px, 94vw); max-height: 88dvh; padding: 20px; border: 0; border-radius: 12px; background: #18211e; color: #f2f5f3; overflow: auto; }
+  #history::backdrop { background: rgba(0,0,0,.6); }
+  #history h2 { margin: 0 0 12px; font-size: 22px; }
+  #history ul { list-style: none; margin: 16px 0; padding: 0; }
+  #history li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid #33453e; }
+  #history small { display: block; color: #b4c2bb; font-size: 14px; }
   #credit { flex-basis: 100%; font-size: 14px; }
   #credit a { color: #c8f169; }
   #status { flex-basis: 100%; }
@@ -35,18 +43,27 @@
 
 <div id="bar">
   <button id="connect">Collega tapis</button>
-  <select id="catalog" aria-label="Video"><option value="">Scegli un percorso…</option></select>
+  <div id="cats" role="group" aria-label="Tipo di percorso"></div>
+  <select id="catalog" aria-label="Percorso"></select>
   <label><input id="hd" type="checkbox"> Alta qualità</label>
   <label class="btn file">Video dal tablet<input id="files" type="file" accept="video/*" multiple></label>
   <label>Video girato a <input id="ref" type="number" min="1" max="60" step="0.5" value="10"> km/h</label>
   <button id="full">Schermo intero</button>
-  <button id="reset">Azzera</button>
+  <button id="finish">Termina allenamento</button>
+  <button id="openHistory">Storico</button>
   <button id="sim">Simula</button>
   <label id="simBox" hidden><input id="simSpeed" type="range" min="0" max="20" step="0.1" value="0"> <span id="simVal">0,0 km/h</span></label>
   <div id="status" role="status">Scegli un percorso e collega il tapis. Tocca il video per nascondere i comandi.</div>
   <div id="credit"></div>
   <details id="diag"><summary>Dati ricevuti dal tapis</summary><div id="raw">Nessun dato</div></details>
 </div>
+
+<dialog id="history" aria-labelledby="histTitle">
+  <h2 id="histTitle">Storico allenamenti</h2>
+  <div id="histTotals"></div>
+  <ul id="histList"></ul>
+  <button id="closeHistory" autofocus>Chiudi</button>
+</dialog>
 
 <div id="hud">
   <div><b id="speed">0,0</b><span>km/h</span></div>
@@ -144,6 +161,25 @@ $('connect').onclick = async () => {
 // --- Video ---
 // Le velocità di ripresa (ref, km/h) sono stime: si correggono dall'app, che le ricorda.
 const CATALOG = [
+  {"name":"Camminata: Nuova Zelanda, Hooker Valley (53 min)","ref":5,"by":"电击SHOW, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a3/%E3%80%904K_HDR%E3%80%91_Solo_Hiking_on_the_New_Zealand_-_Walk_Tour_HOOKER_VALLEY_TRACK_-.webm/%E3%80%904K_HDR%E3%80%91_Solo_Hiking_on_the_New_Zealand_-_Walk_Tour_HOOKER_VALLEY_TRACK_-.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a3/%E3%80%904K_HDR%E3%80%91_Solo_Hiking_on_the_New_Zealand_-_Walk_Tour_HOOKER_VALLEY_TRACK_-.webm/%E3%80%904K_HDR%E3%80%91_Solo_Hiking_on_the_New_Zealand_-_Walk_Tour_HOOKER_VALLEY_TRACK_-.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:%E3%80%904K_HDR%E3%80%91_Solo_Hiking_on_the_New_Zealand_-_Walk_Tour_HOOKER_VALLEY_TRACK_-.webm"},
+  {"name":"Camminata: spiagge della Guadalupa, Caraibi (47 min)","ref":4.5,"by":"Dany-Jack Mercier, CC0","sd":"https://archive.org/download/dj210307/VirtualwalkingSteRose.ia.mp4","hd":"https://archive.org/download/dj210307/VirtualwalkingSteRose.mp4","page":"https://archive.org/details/dj210307"},
+  {"name":"Camminata: Lijiang, borgo antico, Cina (104 min)","ref":4,"by":"DuckTravel (World Tourist Channel), CC BY-SA 4.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/e/e8/Lijiang%2C_Yunnan_The_Most_Beautiful_Fairytale_Town_in_China_%284K_UHD%29.webm/Lijiang%2C_Yunnan_The_Most_Beautiful_Fairytale_Town_in_China_%284K_UHD%29.webm.480p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Lijiang,_Yunnan_The_Most_Beautiful_Fairytale_Town_in_China_(4K_UHD).webm"},
+  {"name":"Camminata: scogliere di Punta Socastro, Galizia (9 min)","ref":4,"by":"Elisardojm, CC BY-SA 4.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/3/3b/Punta_Socastro%2C_O_Vicedo_%28deinterlaced%29.webm/Punta_Socastro%2C_O_Vicedo_%28deinterlaced%29.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/3/3b/Punta_Socastro%2C_O_Vicedo_%28deinterlaced%29.webm/Punta_Socastro%2C_O_Vicedo_%28deinterlaced%29.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Punta_Socastro,_O_Vicedo_(deinterlaced).webm"},
+  {"name":"Camminata: La Valletta, Malta (76 min)","ref":4.5,"by":"POPtravel, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/f/fa/Walking_in_VALLETTA_-_Malta_-_4K_60fps_%28UHD%29.webm/Walking_in_VALLETTA_-_Malta_-_4K_60fps_%28UHD%29.webm.480p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Walking_in_VALLETTA_-_Malta_-_4K_60fps_(UHD).webm"},
+  {"name":"Camminata: Heidelberg, Germania (57 min)","ref":4.5,"by":"POPtravel, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c7/Walking_in_HEIDELBERG_-_Germany_-_4K_60fps_%28UHD%29.webm/Walking_in_HEIDELBERG_-_Germany_-_4K_60fps_%28UHD%29.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c7/Walking_in_HEIDELBERG_-_Germany_-_4K_60fps_%28UHD%29.webm/Walking_in_HEIDELBERG_-_Germany_-_4K_60fps_%28UHD%29.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Walking_in_HEIDELBERG_-_Germany_-_4K_60fps_(UHD).webm"},
+  {"name":"Camminata: Marbella, Spagna (37 min)","ref":4.5,"by":"POPtravel, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/5/51/Walking_in_MARBELLA_-_Spain_-_4K_60fps_%28UHD%29.webm/Walking_in_MARBELLA_-_Spain_-_4K_60fps_%28UHD%29.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/5/51/Walking_in_MARBELLA_-_Spain_-_4K_60fps_%28UHD%29.webm/Walking_in_MARBELLA_-_Spain_-_4K_60fps_%28UHD%29.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Walking_in_MARBELLA_-_Spain_-_4K_60fps_(UHD).webm"},
+  {"name":"Camminata: Lisbona, fino a sera (56 min)","ref":4.5,"by":"POPtravel, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/c/cc/Walking_in_LISBON_-_Portugal_-_4K_60fps_%28UHD%29.webm/Walking_in_LISBON_-_Portugal_-_4K_60fps_%28UHD%29.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/c/cc/Walking_in_LISBON_-_Portugal_-_4K_60fps_%28UHD%29.webm/Walking_in_LISBON_-_Portugal_-_4K_60fps_%28UHD%29.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Walking_in_LISBON_-_Portugal_-_4K_60fps_(UHD).webm"},
+  {"name":"Camminata: Masouleh, villaggio di montagna, Iran (18 min)","ref":4,"by":"Sahand Gholizadeh, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/3/3c/Masouleh_village_in_Gilan_province_Iran_-_City_tour_-_4K_-_SCHONax.webm/Masouleh_village_in_Gilan_province_Iran_-_City_tour_-_4K_-_SCHONax.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/3/3c/Masouleh_village_in_Gilan_province_Iran_-_City_tour_-_4K_-_SCHONax.webm/Masouleh_village_in_Gilan_province_Iran_-_City_tour_-_4K_-_SCHONax.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Masouleh_village_in_Gilan_province_Iran_-_City_tour_-_4K_-_SCHONax.webm"},
+  {"name":"Corsa: strada di montagna a Zajamniki, Slovenia (17 min)","ref":12,"by":"blackrat47, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ae/Bohinj-_Zajamniki_Alm.webm/Bohinj-_Zajamniki_Alm.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ae/Bohinj-_Zajamniki_Alm.webm/Bohinj-_Zajamniki_Alm.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Bohinj-_Zajamniki_Alm.webm"},
+  {"name":"Corsa: bosco dell'Annatal, Germania (18 min)","ref":5,"by":"Molgreen, CC BY-SA 4.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/aa/20180404_xl_P1000734-Spaziergang-durchs-Annatal-unten-vom-Schwanenteich-zu-Alte_Schlagm%C3%BChle-April-2018.xm.webm/20180404_xl_P1000734-Spaziergang-durchs-Annatal-unten-vom-Schwanenteich-zu-Alte_Schlagm%C3%BChle-April-2018.xm.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/aa/20180404_xl_P1000734-Spaziergang-durchs-Annatal-unten-vom-Schwanenteich-zu-Alte_Schlagm%C3%BChle-April-2018.xm.webm/20180404_xl_P1000734-Spaziergang-durchs-Annatal-unten-vom-Schwanenteich-zu-Alte_Schlagm%C3%BChle-April-2018.xm.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:20180404_xl_P1000734-Spaziergang-durchs-Annatal-unten-vom-Schwanenteich-zu-Alte_Schlagm%C3%BChle-April-2018.xm.webm"},
+  {"name":"Bici: discesa dal passo Vršič, Slovenia (18 min)","ref":25,"by":"Jules Holleboom, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/2/27/Passo_Vrsic_%28Slovenia%29_-_Descent_to_Kranjska_Gora.webm/Passo_Vrsic_%28Slovenia%29_-_Descent_to_Kranjska_Gora.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/2/27/Passo_Vrsic_%28Slovenia%29_-_Descent_to_Kranjska_Gora.webm/Passo_Vrsic_%28Slovenia%29_-_Descent_to_Kranjska_Gora.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Passo_Vrsic_(Slovenia)_-_Descent_to_Kranjska_Gora.webm"},
+  {"name":"Bici: laghi di Velenje, Slovenia (7 min)","ref":18,"by":"Ride with R, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1f/Riding_in_Slovenia_-_The_Lakes_of_Velenje.webm/Riding_in_Slovenia_-_The_Lakes_of_Velenje.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1f/Riding_in_Slovenia_-_The_Lakes_of_Velenje.webm/Riding_in_Slovenia_-_The_Lakes_of_Velenje.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Riding_in_Slovenia_-_The_Lakes_of_Velenje.webm"},
+  {"name":"Bici: New York, ponte di Brooklyn (17 min)","ref":15,"by":"the Dronalist, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f6/Bike_Tour_-_Brooklyn_Bridge_to_Battery_Park%2C_New_York_City.webm/Bike_Tour_-_Brooklyn_Bridge_to_Battery_Park%2C_New_York_City.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f6/Bike_Tour_-_Brooklyn_Bridge_to_Battery_Park%2C_New_York_City.webm/Bike_Tour_-_Brooklyn_Bridge_to_Battery_Park%2C_New_York_City.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Bike_Tour_-_Brooklyn_Bridge_to_Battery_Park,_New_York_City.webm"},
+  {"name":"Bici: Amsterdam (22 min)","ref":13,"by":"Romantic Tour Amsterdam, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0e/Amsterdam_Bike_Tour.webm/Amsterdam_Bike_Tour.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0e/Amsterdam_Bike_Tour.webm/Amsterdam_Bike_Tour.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Amsterdam_Bike_Tour.webm"},
+  {"name":"Bici: Giappone, dintorni di Nagoya (28 min)","ref":15,"by":"4K Japan Walk, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0d/Japan_Cycling_Tour_-_Bike_Ride_in_Japanese_Countryside_-_Nagoya%2C_Japan_%284K%29.webm/Japan_Cycling_Tour_-_Bike_Ride_in_Japanese_Countryside_-_Nagoya%2C_Japan_%284K%29.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0d/Japan_Cycling_Tour_-_Bike_Ride_in_Japanese_Countryside_-_Nagoya%2C_Japan_%284K%29.webm/Japan_Cycling_Tour_-_Bike_Ride_in_Japanese_Countryside_-_Nagoya%2C_Japan_%284K%29.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Japan_Cycling_Tour_-_Bike_Ride_in_Japanese_Countryside_-_Nagoya,_Japan_(4K).webm"},
+  {"name":"Bici: Würzburg, Germania (13 min)","ref":15,"by":"JCVlogs, CC BY 3.0","sd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/af/Bike_tour_of_W%C3%BCrzburg%2C_Germany.webm/Bike_tour_of_W%C3%BCrzburg%2C_Germany.webm.480p.vp9.webm","hd":"https://upload.wikimedia.org/wikipedia/commons/transcoded/a/af/Bike_tour_of_W%C3%BCrzburg%2C_Germany.webm/Bike_tour_of_W%C3%BCrzburg%2C_Germany.webm.1080p.vp9.webm","page":"https://commons.wikimedia.org/wiki/File:Bike_tour_of_W%C3%BCrzburg,_Germany.webm"},
+  {"name":"Corsa: bosco di Hanwell, Canada (43 min)","ref":5,"by":"Brad Detchevery, CC BY-NC 4.0","sd":"https://archive.org/download/hawnwell-walk-large/HawnwellWalk_Large.ia.mp4","page":"https://archive.org/details/hawnwell-walk-large"},
+  {"name":"Bici: Brașov e dintorni, Romania (124 min)","ref":20,"by":"cvflorin, CC BY-SA 4.0","sd":"https://archive.org/download/lastproject_1920x1080/lastproject_1920x1080.ia.mp4","hd":"https://archive.org/download/lastproject_1920x1080/lastproject_1920x1080.mp4","page":"https://archive.org/details/lastproject_1920x1080"},
   {"name": "Corsa: sentiero dell'Estérel, Francia (16 min)", "ref": 9, "by": "Dany-Jack Mercier, CC0", "sd": "https://archive.org/download/dj210324/210324%20Parcours%20de%20sant%C3%A9%20de%20l%27Esterel.ia.mp4", "hd": "https://archive.org/download/dj210324/210324%20Parcours%20de%20sant%C3%A9%20de%20l%27Esterel.mp4", "page": "https://archive.org/details/dj210324"},
   {"name": "Bici: ciclabile O-Train (5 min)", "ref": 15, "by": "WorldWide Pucks / TA4ZMA, CC BY-NC-ND 3.0", "sd": "https://archive.org/download/BicyclingTheoTrainBikePath26May2013/CLIP0011.mp4", "hd": "https://archive.org/download/BicyclingTheoTrainBikePath26May2013/CLIP0011.MP4", "page": "https://archive.org/details/BicyclingTheoTrainBikePath26May2013"},
   {"name": "Bici: Tainan, verso l'università (8 min)", "ref": 15, "by": "YC 素材, CC BY 4.0", "sd": "https://archive.org/download/yc-footage-20261119-8b6f06fb/DJI_20261119170614_0005_D.mp4", "page": "https://archive.org/details/yc-footage-20261119-8b6f06fb"},
@@ -155,7 +191,23 @@ const CATALOG = [
   {"name": "Camminata: Lubiana di sera (14 min)", "ref": 5, "by": "The Walking Tour Master, CC BY 3.0", "sd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/7/73/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm.480p.vp9.webm", "hd": "https://upload.wikimedia.org/wikipedia/commons/transcoded/7/73/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm/Walking_in_Ljubljana%2C_Slovenia_Evening_Tour_2022_4K.webm.1080p.vp9.webm", "page": "https://commons.wikimedia.org/wiki/File:Walking_in_Ljubljana,_Slovenia_Evening_Tour_2022_4K.webm"}
 ];
 
-CATALOG.forEach((v, i) => $('catalog').add(new Option(v.name, i)));
+// La categoria è la parte del nome prima dei due punti.
+const catOf = v => v.file ? 'Video dal tablet' : v.name.split(':')[0];
+const CATS = ['Camminata', 'Corsa', 'Bici'];
+function showCat(cat) {
+  localStorage.setItem('cat', cat);
+  for (const b of $('cats').children) b.setAttribute('aria-pressed', b.textContent === cat);
+  $('catalog').replaceChildren(new Option('Scegli un percorso…', ''));
+  CATALOG.forEach((v, i) => { if (catOf(v) === cat) $('catalog').add(new Option(v.name.slice(cat.length + 2), i)); });
+  const i = CATALOG.indexOf(playlist[index]);
+  $('catalog').value = i >= 0 && catOf(CATALOG[i]) === cat ? i : '';
+}
+for (const cat of CATS) {
+  const b = document.createElement('button');
+  b.textContent = cat;
+  b.onclick = () => showCat(cat);
+  $('cats').append(b);
+}
 
 function load(i, at = 0) {
   index = i % playlist.length;
@@ -164,7 +216,7 @@ function load(i, at = 0) {
   video.src = v.file ? (url = URL.createObjectURL(v.file)) : ($('hd').checked && v.hd) || v.sd;
   if (at) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
   $('ref').value = localStorage.getItem('ref:' + v.name) || v.ref || 10;
-  $('catalog').value = v.file ? '' : index;
+  if (v.file) $('catalog').value = ''; else showCat(catOf(v));
   $('credit').textContent = '';
   if (v.page) {
     const a = document.createElement('a');
@@ -172,8 +224,12 @@ function load(i, at = 0) {
     $('credit').append('Video di ', a, v.hd ? '' : ' (solo qualità normale)');
   }
 }
-$('catalog').onchange = e => { if (e.target.value !== '') { playlist = CATALOG; load(+e.target.value); } };
-$('hd').onchange = () => { if (playlist === CATALOG) load(index, video.currentTime); };
+$('catalog').onchange = e => { if (e.target.value !== '') {
+  const v = CATALOG[+e.target.value];
+  playlist = CATALOG.filter(x => catOf(x) === catOf(v));   // a fine video si resta nella stessa categoria
+  load(playlist.indexOf(v));
+} };
+$('hd').onchange = () => { if (playlist.length && !playlist[index].file) load(index, video.currentTime); };
 $('files').onchange = e => { if (e.target.files.length) { playlist = [...e.target.files].map(file => ({ name: file.name, file })); load(0); say('Video: ' + playlist.map(v => v.name).join(', ')); } };
 $('ref').onchange = () => { if (playlist.length) localStorage.setItem('ref:' + playlist[index].name, $('ref').value); };
 video.onended = () => load(index + 1);
@@ -183,13 +239,18 @@ video.onplaying = () => { if ($('status').textContent === 'Carico il video…') 
 
 // --- Comandi ---
 $('sim').onclick = () => {
+  if (!simulating) finishSession();   // la simulazione non si mescola agli allenamenti veri
   simulating = !simulating;
+  seconds = 0; km = 0;
   $('simBox').hidden = !simulating;
   $('sim').textContent = simulating ? 'Ferma simulazione' : 'Simula';
   target = simulating ? +$('simSpeed').value : 0;
 };
 $('simSpeed').oninput = e => { target = +e.target.value; $('simVal').textContent = num(target, 1) + ' km/h'; };
-$('reset').onclick = () => { seconds = 0; km = 0; };
+$('finish').onclick = () => {
+  if (simulating) { seconds = 0; km = 0; return say('Simulazione azzerata: non finisce nello storico.'); }
+  say(finishSession() ? 'Allenamento salvato nello storico.' : 'Niente da salvare: serve almeno un minuto di movimento.');
+};
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 video.onclick = () => { $('bar').hidden = !$('bar').hidden; };
 
@@ -197,12 +258,72 @@ async function keepAwake() { try { await navigator.wakeLock.request('screen'); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
 document.addEventListener('click', keepAwake, { once: true });
 
+// --- Storico: resta nella memoria di Chrome su questo tablet ---
+const MIN_SECONDS = 60, IDLE_MS = 10 * 60 * 1000;
+let session = null, lastSave = 0;
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { say('Memoria del browser non disponibile: allenamento non salvato.'); return false; } };
+const clock = t => {
+  const s = Math.floor(t), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
+};
+
+function track() {
+  if (!session) session = { start: Date.now(), max: 0, routes: [] };
+  session.end = Date.now(); session.seconds = seconds; session.km = km;
+  session.max = Math.max(session.max, target);
+  const v = playlist[index];
+  if (v && !session.routes.includes(v.name)) session.routes.push(v.name);
+  if (Date.now() - lastSave > 5000) { lastSave = Date.now(); write('session', session); }
+}
+function finishSession() {
+  const done = session && session.seconds >= MIN_SECONDS;
+  if (done && !write('history', [...read('history', []), session])) return false;
+  session = null; seconds = 0; km = 0;
+  localStorage.removeItem('session');
+  return done;
+}
+function showHistory() {
+  const all = read('history', []), week = all.filter(w => Date.now() - w.start < 7 * 864e5);
+  const sum = list => list.length + (list.length === 1 ? ' allenamento, ' : ' allenamenti, ') +
+    num(list.reduce((t, w) => t + w.km, 0), 2) + ' km, ' + clock(list.reduce((t, w) => t + w.seconds, 0));
+  $('histTotals').textContent = all.length ? 'Ultimi 7 giorni: ' + sum(week) + '. Totale: ' + sum(all) + '.' : 'Ancora nessun allenamento. Si salvano da soli quando cammini sul tapis per almeno un minuto.';
+  $('histList').replaceChildren(...all.slice().sort((a, b) => b.start - a.start).map(w => {
+    const li = document.createElement('li'), box = document.createElement('div'), small = document.createElement('small'), del = document.createElement('button');
+    box.textContent = new Date(w.start).toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) +
+      ' · ' + num(w.km, 2) + ' km in ' + clock(w.seconds);
+    small.textContent = 'Media ' + num(w.km / w.seconds * 3600, 1) + ' km/h, massima ' + num(w.max, 1) + (w.routes.length ? ' · ' + w.routes.join('; ') : '');
+    box.append(small);
+    del.textContent = 'Elimina';
+    del.onclick = () => {   // secondo tocco per confermare
+      if (del.textContent === 'Elimina') { del.textContent = 'Confermi?'; return; }
+      write('history', read('history', []).filter(x => x.start !== w.start)); showHistory();
+    };
+    li.append(box, del);
+    return li;
+  }));
+  if (!$('history').open) $('history').showModal();
+}
+$('openHistory').onclick = showHistory;
+$('closeHistory').onclick = () => $('history').close();
+
+// Se la pagina si è chiusa a metà allenamento: si riprende entro 10 minuti, altrimenti si archivia.
+session = read('session', null);
+if (session) {
+  if (Date.now() - session.end < IDLE_MS) { seconds = session.seconds; km = session.km; }
+  else finishSession();
+}
+addEventListener('pagehide', () => { if (session) write('session', session); });
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+showCat(CATS.includes(localStorage.getItem('cat')) ? localStorage.getItem('cat') : 'Camminata');
+
 // --- Ciclo principale ---
 setInterval(() => {
   const now = performance.now(), dt = (now - last) / 1000;
   last = now;
   if (!simulating && now - lastData > 5000) target = 0;   // dati fermi da 5 s: nastro fermo
-  if (target > 0) { seconds += dt; km += target * dt / 3600; }
+  if (session && !simulating && Date.now() - session.end > IDLE_MS) finishSession();   // fermo da 10 minuti
+  if (target > 0) { seconds += dt; km += target * dt / 3600; if (!simulating) track(); }
 
   shown += (target - shown) * Math.min(1, dt * 1.5);      // il video cambia passo gradualmente
   if (Math.abs(target - shown) < 0.05) shown = target;
@@ -215,9 +336,8 @@ setInterval(() => {
     }
   }
 
-  const s = Math.floor(seconds), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   $('speed').textContent = num(target, 1);
-  $('time').textContent = (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
+  $('time').textContent = clock(seconds);
   $('dist').textContent = num(km, 2);
 }, 250);
 </script>
